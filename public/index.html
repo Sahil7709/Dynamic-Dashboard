@@ -1,0 +1,980 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Dynamic Dashboard - MongoDB Query Builder</title>
+    <style>
+      :root {
+        --primary-color: #667eea;
+        --secondary-color: #764ba2;
+        --accent-color: #4caf50;
+        --warning-color: #ff9800;
+        --danger-color: #f44336;
+        --text-primary: #2c3e50;
+        --text-secondary: #7f8c8d;
+        --background-light: #f8f9fa;
+        --border-color: #dee2e6;
+        --shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+        --transition: all 0.3s ease;
+      }
+
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+
+      body {
+        font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
+        background: linear-gradient(135deg, #f5f7fa 0%, #c3cfe2 100%);
+        color: var(--text-primary);
+        line-height: 1.6;
+        padding: 20px;
+        min-height: 100vh;
+      }
+
+      .container {
+        max-width: 1200px;
+        margin: 0 auto;
+        background: white;
+        border-radius: 12px;
+        box-shadow: var(--shadow);
+        overflow: hidden;
+      }
+
+      .header {
+        background: linear-gradient(
+          135deg,
+          var(--primary-color) 0%,
+          var(--secondary-color) 100%
+        );
+        color: white;
+        padding: 30px;
+        text-align: center;
+      }
+
+      .header h1 {
+        font-size: 2.5rem;
+        margin-bottom: 10px;
+        font-weight: 300;
+      }
+
+      .header p {
+        font-size: 1.1rem;
+        opacity: 0.9;
+        max-width: 600px;
+        margin: 0 auto;
+      }
+
+      .main-content {
+        padding: 30px;
+      }
+
+      .section {
+        margin-bottom: 30px;
+        padding: 25px;
+        background: var(--background-light);
+        border-radius: 10px;
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05);
+      }
+
+      .section-title {
+        font-size: 1.5rem;
+        font-weight: 600;
+        color: var(--text-primary);
+        margin-bottom: 20px;
+        padding-bottom: 10px;
+        border-bottom: 2px solid var(--primary-color);
+        display: flex;
+        align-items: center;
+      }
+
+      .section-title::before {
+        margin-right: 12px;
+        font-size: 1.3rem;
+      }
+
+      .filters-section .section-title::before {
+        content: "🔍";
+      }
+      .actions-section .section-title::before {
+        content: "⚡";
+      }
+      .results-section .section-title::before {
+        content: "📊";
+      }
+
+      .row {
+        display: flex;
+        gap: 15px;
+        margin-bottom: 15px;
+        align-items: center;
+        flex-wrap: wrap;
+      }
+
+      .form-group {
+        flex: 1;
+        min-width: 200px;
+      }
+
+      .form-group label {
+        display: block;
+        margin-bottom: 8px;
+        font-weight: 500;
+        color: var(--text-primary);
+        font-size: 0.9rem;
+      }
+
+      select,
+      input,
+      button {
+        width: 100%;
+        padding: 12px 15px;
+        border: 2px solid var(--border-color);
+        border-radius: 8px;
+        font-size: 1rem;
+        transition: var(--transition);
+        background: white;
+      }
+
+      select:focus,
+      input:focus {
+        outline: none;
+        border-color: var(--primary-color);
+        box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.1);
+      }
+
+      button {
+        cursor: pointer;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.5px;
+        border: none;
+        transition: var(--transition);
+      }
+
+      .btn-primary {
+        background: linear-gradient(
+          135deg,
+          var(--primary-color) 0%,
+          var(--secondary-color) 100%
+        );
+        color: white;
+        padding: 14px 25px;
+      }
+
+      .btn-primary:hover {
+        transform: translateY(-2px);
+        box-shadow: 0 6px 15px rgba(102, 126, 234, 0.3);
+      }
+
+      .btn-danger {
+        background: var(--danger-color);
+        color: white;
+        padding: 14px 20px;
+        width: auto;
+      }
+
+      .btn-danger:hover {
+        background: #d32f2f;
+        transform: scale(1.05);
+      }
+
+      .actions-section {
+        display: flex;
+        gap: 15px;
+        flex-wrap: wrap;
+      }
+
+      pre {
+        background: #1a1a2e;
+        color: #00ff95;
+        padding: 20px;
+        border-radius: 8px;
+        font-family: "Courier New", monospace;
+        font-size: 0.9rem;
+        line-height: 1.5;
+        overflow-x: auto;
+        margin-top: 15px;
+      }
+
+      .loading {
+        text-align: center;
+        padding: 30px;
+        color: var(--text-secondary);
+      }
+
+      .loading::after {
+        content: "...";
+        animation: dots 1.5s infinite;
+      }
+
+      @keyframes dots {
+        0%,
+        20% {
+          content: ".";
+        }
+        40% {
+          content: "..";
+        }
+        60%,
+        100% {
+          content: "...";
+        }
+      }
+
+      /* Responsive design */
+      @media (max-width: 768px) {
+        body {
+          padding: 10px;
+        }
+
+        .header {
+          padding: 20px;
+        }
+
+        .header h1 {
+          font-size: 2rem;
+        }
+
+        .main-content {
+          padding: 20px;
+        }
+
+        .row {
+          flex-direction: column;
+          gap: 10px;
+        }
+
+        .form-group {
+          min-width: 100%;
+        }
+
+        .actions-section {
+          flex-direction: column;
+        }
+
+        button {
+          width: 100%;
+        }
+      }
+
+      /* Accessibility improvements */
+      @media (prefers-reduced-motion: reduce) {
+        *,
+        *::before,
+        *::after {
+          animation-duration: 0.01ms !important;
+          animation-iteration-count: 1 !important;
+          transition-duration: 0.01ms !important;
+        }
+      }
+
+      /* Focus indicators for accessibility */
+      button:focus,
+      select:focus,
+      input:focus {
+        outline: 2px solid var(--accent-color);
+        outline-offset: 2px;
+      }
+
+      /* High contrast mode support */
+      @media (prefers-contrast: high) {
+        :root {
+          --border-color: #000;
+          --text-primary: #000;
+          --text-secondary: #333;
+        }
+      }
+
+      /* Notification styles */
+      .notification {
+        font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
+      }
+
+      /* Filter row specific styles */
+      .filter-row {
+        display: flex;
+        gap: 15px;
+        margin-bottom: 20px;
+        padding: 20px;
+        background: white;
+        border-radius: 10px;
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05);
+        align-items: end;
+        transition: var(--transition);
+      }
+
+      .filter-row:hover {
+        box-shadow: 0 4px 15px rgba(0, 0, 0, 0.1);
+        transform: translateY(-2px);
+      }
+
+      /* Improved table container */
+      .results-section #tableContainer {
+        margin-top: 20px;
+      }
+
+      /* Loading spinner */
+      .loading {
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        padding: 40px;
+        font-size: 1.2rem;
+        color: var(--text-secondary);
+      }
+
+      .loading::before {
+        content: "";
+        width: 20px;
+        height: 20px;
+        border: 3px solid var(--border-color);
+        border-top: 3px solid var(--primary-color);
+        border-radius: 50%;
+        margin-right: 15px;
+        animation: spin 1s linear infinite;
+      }
+
+      @keyframes spin {
+        0% {
+          transform: rotate(0deg);
+        }
+        100% {
+          transform: rotate(360deg);
+        }
+      }
+
+      /* Empty state styling */
+      .empty-state {
+        text-align: center;
+        padding: 60px 20px;
+        color: var(--text-secondary);
+      }
+
+      .empty-state h3 {
+        margin-bottom: 15px;
+        color: var(--text-primary);
+      }
+
+      .empty-state p {
+        margin-bottom: 20px;
+      }
+
+      /* Table styles */
+      #resultsTable {
+        width: 100%;
+        border-collapse: collapse;
+        margin-top: 20px;
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+        border-radius: 8px;
+        overflow: hidden;
+        background-color: white;
+        font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
+      }
+
+      #resultsTable th {
+        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        color: white;
+        font-weight: 600;
+        padding: 14px 12px;
+        text-align: left;
+        border: none;
+        position: sticky;
+        top: 0;
+        z-index: 10;
+      }
+
+      #resultsTable td {
+        padding: 12px;
+        border-bottom: 1px solid #e0e0e0;
+        vertical-align: top;
+        transition: background-color 0.2s ease;
+      }
+
+      #resultsTable tr:nth-child(even) {
+        background-color: #f8f9fa;
+      }
+
+      #resultsTable tr:hover {
+        background-color: #e3f2fd;
+        transform: scale(1.005);
+        transition: all 0.2s ease;
+      }
+
+      #resultsTable tr:nth-child(even):hover {
+        background-color: #e1f5fe;
+      }
+
+      .no-results {
+        text-align: center;
+        padding: 40px 20px;
+        color: #666;
+        font-style: italic;
+        font-size: 16px;
+        background-color: #f8f9fa;
+        border-radius: 8px;
+        margin-top: 20px;
+      }
+
+      .results-section {
+        margin-top: 30px;
+      }
+
+      .results-header {
+        font-size: 20px;
+        font-weight: 600;
+        margin-bottom: 15px;
+        color: #2c3e50;
+        display: flex;
+        align-items: center;
+      }
+
+      .results-header::before {
+        content: "📊";
+        margin-right: 10px;
+      }
+
+      /* Scrollable container for wide tables */
+      .table-wrapper {
+        overflow-x: auto;
+        border-radius: 8px;
+        box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1);
+        margin-top: 10px;
+      }
+
+      /* Numeric column styling */
+      .numeric-cell {
+        text-align: right;
+        font-family: monospace;
+      }
+
+      /* Boolean column styling */
+      .boolean-cell {
+        text-align: center;
+        font-weight: bold;
+      }
+
+      /* Object cell styling */
+      .object-cell {
+        font-family: monospace;
+        font-size: 12px;
+        background-color: #f5f5f5;
+        border-radius: 4px;
+        padding: 5px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="container">
+      <header class="header">
+        <h1>Dynamic Dashboard</h1>
+        <p>
+          Build powerful MongoDB queries with intuitive filtering and
+          cross-collection joins
+        </p>
+      </header>
+
+      <main class="main-content">
+        <section class="section filters-section">
+          <h2 class="section-title">Query Filters</h2>
+          <div id="filters"></div>
+          <button class="btn-primary" onclick="addRow()">➕ Add Filter</button>
+        </section>
+
+        <section class="section actions-section">
+          <h2 class="section-title">Actions</h2>
+          <button class="btn-primary" onclick="run()">▶ Execute Query</button>
+          <button class="btn-danger" onclick="clearAll()">🗑️ Clear All</button>
+        </section>
+
+        <section class="section results-section">
+          <h2 class="section-title">Query Results</h2>
+          <div id="tableContainer"></div>
+        </section>
+      </main>
+    </div>
+
+    <pre id="out"></pre>
+
+    <script>
+      const DATABASE = "salesDB";
+      let allFields = [];
+      let filters = [];
+
+      async function loadFields() {
+        const res = await fetch(`http://localhost:3000/all-fields/${DATABASE}`);
+        const json = await res.json();
+        allFields = json.fields;
+        addRow();
+      }
+
+      function addRow() {
+        const filtersContainer = document.getElementById("filters");
+
+        const row = document.createElement("div");
+        row.className = "filter-row";
+
+        // Create form groups for better structure
+        const fieldGroup = document.createElement("div");
+        fieldGroup.className = "form-group";
+        const fieldLabel = document.createElement("label");
+        fieldLabel.textContent = "Collection.Field";
+        const fieldSel = document.createElement("select");
+        fieldSel.innerHTML = `<option value="">Select field</option>`;
+        allFields.forEach((f) => {
+          const opt = document.createElement("option");
+          opt.value = `${f.collection}.${f.value}`;
+          opt.textContent = `${f.collection}.${f.value}`;
+          opt.dataset.collection = f.collection;
+          opt.dataset.field = f.value;
+          fieldSel.appendChild(opt);
+        });
+        fieldGroup.append(fieldLabel, fieldSel);
+
+        const opGroup = document.createElement("div");
+        opGroup.className = "form-group";
+        const opLabel = document.createElement("label");
+        opLabel.textContent = "Operator";
+        const opSel = document.createElement("select");
+        opSel.innerHTML = `
+    <option value="eq">Equals (=)</option>
+    <option value="ne">Not Equals (!=)</option>
+    <option value="gt">Greater Than (&gt;)</option>
+    <option value="gte">Greater Than or Equal (&gt;=)</option>
+    <option value="lt">Less Than (&lt;)</option>
+    <option value="lte">Less Than or Equal (&lt;=)</option>
+    <option value="contains">Contains</option>
+    <option value="startsWith">Starts With</option>
+    <option value="between">Between</option>
+    <option value="in">In List</option>
+    <option value="sum">SUM (Calculate Total)</option>
+    <option value="count">COUNT (Count Records)</option>
+    <option value="avg">AVG (Average Value)</option>
+    <option value="min">MIN (Minimum Value)</option>
+    <option value="max">MAX (Maximum Value)</option>
+  `;
+        opGroup.append(opLabel, opSel);
+
+        const valGroup = document.createElement("div");
+        valGroup.className = "form-group";
+        const valLabel = document.createElement("label");
+        valLabel.textContent = "Value";
+        const valInp = document.createElement("input");
+        valInp.placeholder = "Enter value (use comma for lists)";
+        valGroup.append(valLabel, valInp);
+
+        const btn = document.createElement("button");
+        btn.className = "btn-danger";
+        btn.textContent = "Remove";
+        btn.setAttribute("aria-label", "Remove filter");
+        btn.onclick = () => row.remove();
+
+        row.append(fieldGroup, opGroup, valGroup, btn);
+        filtersContainer.appendChild(row);
+
+        // Add animation
+        row.style.opacity = "0";
+        row.style.transform = "translateY(-10px)";
+        setTimeout(() => {
+          row.style.transition = "all 0.3s ease";
+          row.style.opacity = "1";
+          row.style.transform = "translateY(0)";
+        }, 10);
+      }
+
+      function collectFilters() {
+        const rows = document.querySelectorAll(".filter-row");
+        const regularFilters = [];
+        const aggregationOps = [];
+
+        rows.forEach((r, index) => {
+          const fieldSel = r.children[0].querySelector("select");
+          const opSel = r.children[1].querySelector("select");
+          const valInp = r.children[2].querySelector("input");
+
+          if (!fieldSel || !opSel || !valInp) {
+            console.warn(`Skipping filter row ${index}: Missing elements`);
+            return;
+          }
+
+          const op = opSel.value;
+          let val = valInp.value;
+
+          // Skip empty filters
+          if (!fieldSel.value || !op) {
+            console.log(
+              `Skipping incomplete filter: field=${fieldSel.value}, op=${op}`
+            );
+            return;
+          }
+
+          const opt = fieldSel.selectedOptions[0];
+          const collection = opt.dataset.collection;
+          const field = opt.dataset.field;
+
+          // Check if this is an aggregation operator
+          const aggregationOperators = ["sum", "count", "avg", "min", "max"];
+          if (aggregationOperators.includes(op)) {
+            // Handle aggregation operation
+            aggregationOps.push({
+              operator: op,
+              collection: collection,
+              field: field,
+              alias: `${op}_${field}`, // Default alias
+            });
+            console.log(
+              `Added aggregation operation: ${op} on ${collection}.${field}`
+            );
+          } else {
+            // Handle regular filter
+            if (!val) {
+              console.log(
+                `Skipping filter without value: ${collection}.${field} ${op}`
+              );
+              return;
+            }
+
+            if (op === "in") {
+              val = val
+                .split(",")
+                .map((v) => v.trim())
+                .filter((v) => v);
+            }
+
+            if (op === "between") {
+              const parts = val
+                .split(",")
+                .map((v) => v.trim())
+                .filter((v) => v);
+              if (parts.length >= 2) {
+                val = { from: parts[0], to: parts[1] };
+              } else {
+                console.warn(
+                  "Between operator requires two values separated by comma"
+                );
+                return;
+              }
+            }
+
+            regularFilters.push({
+              collection,
+              field,
+              operator: op,
+              value: val,
+            });
+            console.log(
+              `Added filter ${index}: ${collection}.${field} ${op} ${JSON.stringify(
+                val
+              )}`
+            );
+          }
+        });
+
+        console.log(`Regular filters: ${regularFilters.length}`);
+        console.log(`Aggregation operations: ${aggregationOps.length}`);
+
+        return { filters: regularFilters, aggregations: aggregationOps };
+      }
+
+      async function run() {
+        const runButton = event.target;
+        const originalText = runButton.textContent;
+
+        // Show loading state
+        runButton.textContent = "⏳ Executing...";
+        runButton.disabled = true;
+
+        try {
+          const { filters: regularFilters, aggregations } = collectFilters();
+
+          // Debug: Log the collected filters and aggregations
+          console.log("Regular filters:", regularFilters);
+          console.log("Aggregation operations:", aggregations);
+
+          // Show loading indicator
+          const tableContainer = document.getElementById("tableContainer");
+          tableContainer.innerHTML =
+            '<div class="loading">Executing query</div>';
+
+          // Prepare request body
+          const requestBody = {
+            database: DATABASE,
+            filters: regularFilters,
+          };
+
+          // Add aggregation operations if any
+          if (aggregations.length > 0) {
+            requestBody.aggregation = aggregations;
+          }
+
+          const res = await fetch("http://localhost:3000/query", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(requestBody),
+          });
+
+          const json = await res.json();
+          document.getElementById("out").textContent = JSON.stringify(
+            json,
+            null,
+            2
+          );
+
+          // Display results in table
+          displayResultsInTable(json.data);
+
+          // Show success feedback
+          const resultType =
+            json.type === "aggregation" ? "Aggregation" : "Query";
+          showNotification(
+            `${resultType} executed successfully! Found ${json.count} results.`,
+            "success"
+          );
+        } catch (error) {
+          console.error("Query execution failed:", error);
+          showNotification(
+            "Query execution failed. Please check your filters.",
+            "error"
+          );
+          document.getElementById("tableContainer").innerHTML =
+            '<div class="no-results">Error executing query. Please try again.</div>';
+        } finally {
+          // Restore button state
+          runButton.textContent = originalText;
+          runButton.disabled = false;
+        }
+      }
+
+      function clearAll() {
+        const filtersContainer = document.getElementById("filters");
+        filtersContainer.innerHTML = "";
+        document.getElementById("tableContainer").innerHTML = "";
+        document.getElementById("out").textContent = "";
+        showNotification("All filters cleared", "info");
+        addRow(); // Add one empty row
+      }
+
+      function showNotification(message, type = "info") {
+        // Create notification element
+        const notification = document.createElement("div");
+        notification.className = `notification notification-${type}`;
+        notification.textContent = message;
+        notification.style.cssText = `
+    position: fixed;
+    top: 20px;
+    right: 20px;
+    padding: 15px 25px;
+    border-radius: 8px;
+    color: white;
+    font-weight: 500;
+    z-index: 1000;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+    transform: translateX(100%);
+    transition: transform 0.3s ease;
+  `;
+
+        // Set background color based on type
+        const colors = {
+          success: "#4CAF50",
+          error: "#f44336",
+          info: "#2196F3",
+          warning: "#ff9800",
+        };
+        notification.style.backgroundColor = colors[type] || colors.info;
+
+        document.body.appendChild(notification);
+
+        // Animate in
+        setTimeout(() => {
+          notification.style.transform = "translateX(0)";
+        }, 100);
+
+        // Auto remove after delay
+        setTimeout(() => {
+          notification.style.transform = "translateX(100%)";
+          setTimeout(() => {
+            if (notification.parentNode) {
+              notification.parentNode.removeChild(notification);
+            }
+          }, 300);
+        }, 3000);
+      }
+
+      function displayResultsInTable(data) {
+        const container = document.getElementById("tableContainer");
+
+        // Clear previous table
+        container.innerHTML = "";
+
+        if (!data || data.length === 0) {
+          container.innerHTML =
+            '<div class="no-results">No results found</div>';
+          return;
+        }
+
+        // Create wrapper for scrollable table
+        const wrapper = document.createElement("div");
+        wrapper.className = "table-wrapper";
+
+        // Create table
+        const table = document.createElement("table");
+        table.id = "resultsTable";
+
+        // Create header
+        const thead = document.createElement("thead");
+        const headerRow = document.createElement("tr");
+
+        // Get all unique keys from all objects, but filter out unwanted fields
+        const allKeys = new Set();
+        data.forEach((item) => {
+          Object.keys(item).forEach((key) => {
+            // Skip ID fields completely
+            if (key.endsWith("_id") || ["id", "_id"].includes(key)) return;
+
+            // Skip full collection objects (we show resolved names instead)
+            if (["customers", "products", "categories"].includes(key)) return;
+
+            // Add all other fields (including resolved names like customers_name, products_name)
+            allKeys.add(key);
+          });
+        });
+
+        // Add headers
+        Array.from(allKeys).forEach((key) => {
+          const th = document.createElement("th");
+
+          // Format header text with better readability
+          let headerText = key;
+
+          // Handle resolved name fields
+          if (key === "customers_name") {
+            headerText = "Customer Name";
+          } else if (key === "products_name") {
+            headerText = "Product Name";
+          } else if (key === "categories_name") {
+            headerText = "Category Name";
+          } else if (key === "customer_region") {
+            headerText = "Region";
+          } else if (key === "customer_zone") {
+            headerText = "Zone";
+          } else if (key.includes("_name")) {
+            // Generic name field formatting
+            headerText =
+              key.replace("_name", "").charAt(0).toUpperCase() +
+              key.replace("_name", "").slice(1).replace(/_/g, " ") +
+              " Name";
+          } else if (key.startsWith("customer_") && key !== "customer_id") {
+            // Other customer fields
+            headerText =
+              key.charAt(0).toUpperCase() + key.slice(1).replace(/_/g, " ");
+          } else {
+            // Default formatting
+            headerText =
+              key.charAt(0).toUpperCase() + key.slice(1).replace(/_/g, " ");
+          }
+
+          th.textContent = headerText;
+          headerRow.appendChild(th);
+        });
+
+        thead.appendChild(headerRow);
+        table.appendChild(thead);
+
+        // Create body
+        const tbody = document.createElement("tbody");
+
+        data.forEach((item) => {
+          const row = document.createElement("tr");
+
+          allKeys.forEach((key) => {
+            const td = document.createElement("td");
+            let value = item[key];
+
+            // Format values for better display
+            if (value === null || value === undefined) {
+              td.textContent = "N/A";
+              td.style.color = "#999";
+              td.style.fontStyle = "italic";
+            } else if (typeof value === "object") {
+              td.textContent = JSON.stringify(value);
+              td.classList.add("object-cell");
+            } else if (typeof value === "boolean") {
+              td.textContent = value.toString();
+              td.classList.add("boolean-cell");
+              if (value) {
+                td.style.color = "#4CAF50";
+              } else {
+                td.style.color = "#f44336";
+              }
+            } else if (typeof value === "number") {
+              // Format numbers with commas and decimals
+              if (Number.isInteger(value)) {
+                td.textContent = value.toLocaleString();
+              } else {
+                td.textContent = parseFloat(value).toLocaleString(undefined, {
+                  minimumFractionDigits: 2,
+                  maximumFractionDigits: 2,
+                });
+              }
+              td.classList.add("numeric-cell");
+            } else if (key.includes("date") || key.includes("_at")) {
+              // Format dates
+              const date = new Date(value);
+              if (date.toString() !== "Invalid Date") {
+                td.textContent =
+                  date.toLocaleDateString() + " " + date.toLocaleTimeString();
+              } else {
+                td.textContent = value;
+              }
+            } else {
+              td.textContent = value;
+              // If it looks like a number, format as numeric
+              if (!isNaN(parseFloat(value)) && !isNaN(value - 0)) {
+                td.classList.add("numeric-cell");
+                td.textContent = parseFloat(value).toLocaleString(undefined, {
+                  minimumFractionDigits: isNaN(parseInt(value)) ? 2 : 0,
+                  maximumFractionDigits: isNaN(parseInt(value)) ? 2 : 0,
+                });
+              }
+            }
+
+            row.appendChild(td);
+          });
+
+          tbody.appendChild(row);
+        });
+
+        table.appendChild(tbody);
+        wrapper.appendChild(table);
+        container.appendChild(wrapper);
+      }
+
+      // Initialize with one filter row
+      window.addEventListener("DOMContentLoaded", () => {
+        loadFields();
+
+        // Add keyboard shortcuts
+        document.addEventListener("keydown", (e) => {
+          if (e.ctrlKey && e.key === "Enter") {
+            e.preventDefault();
+            run();
+          }
+          if (e.ctrlKey && e.key === "n") {
+            e.preventDefault();
+            addRow();
+          }
+        });
+
+        // Add tooltip instructions
+        showNotification(
+          "💡 Tip: Press Ctrl+Enter to execute query, Ctrl+N to add filter",
+          "info"
+        );
+      });
+
+      loadFields();
+    </script>
+  </body>
+</html>

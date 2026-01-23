@@ -1,517 +1,407 @@
 import express from "express";
-import { MongoClient } from "mongodb";
 import cors from "cors";
-import buildMatch from "./src/filterBuilder.js";
+import rateLimit from 'express-rate-limit';
+import 'dotenv/config';
+import { getDB } from "./db.js";
+import { buildJoinPlan } from "./joinPlanner.js";
+import { buildMatch } from "./filterBuilder.js";
 
 const app = express();
-app.use(cors());
-// Increase the JSON payload limit to handle larger requests
-app.use(express.json({ limit: '10mb' }));
-app.use(express.static("src/public"));
 
-const MONGO_URI =
-  "mongodb+srv://root:root@cluster.gkjhaft.mongodb.net/e6sigma?appName=Cluster";
+// Rate limiting middleware
+const limiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: 100, // limit each IP to 100 requests per windowMs
+  message: 'Too many requests from this IP, please try again later.',
+  standardHeaders: true, // Return rate limit info in the `RateLimit-*` headers
+  legacyHeaders: false, // Disable the `X-RateLimit-*` headers
+});
 
-let client;
+app.use('/query', limiter); // Apply to your query endpoint
 
-async function connectDB() {
-  if (!client) {
-    client = new MongoClient(MONGO_URI);
-    await client.connect();
-    console.log("Connected to MongoDB");
+// Custom sanitization middleware
+function sanitizeInput(req, res, next) {
+  if (req.body && req.body.filters && Array.isArray(req.body.filters)) {
+    for (const filter of req.body.filters) {
+      // Sanitize collection names
+      if (typeof filter.collection === 'string') {
+        filter.collection = filter.collection.replace(/[^a-zA-Z0-9_]/g, '');
+      }
+      // Sanitize field names
+      if (typeof filter.field === 'string') {
+        filter.field = filter.field.replace(/[.$]/g, ''); // Remove dangerous chars
+      }
+      // Sanitize operator names
+      if (typeof filter.operator === 'string') {
+        filter.operator = filter.operator.replace(/[^a-zA-Z0-9_]/g, '');
+      }
+    }
   }
-  return client;
+  next();
 }
 
-connectDB().catch(console.error);
+app.use('/query', sanitizeInput); // Apply sanitization
 
-app.get("/databases", async (req, res) => {
-  try {
-    const client = await connectDB();
-    const adminDb = client.db().admin();
-    const result = await adminDb.listDatabases();
-    
-    const databases = result.databases.filter(db => 
-      !["admin", "local", "config"].includes(db.name)
-    );
-    
-    res.json({
-      success: true,
-      databases: databases.map(db => ({ name: db.name, sizeOnDisk: db.sizeOnDisk }))
-    });
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: "Failed to fetch databases" });
-  }
+app.use(cors());
+app.use(express.json({
+  // Limit payload size to prevent large request attacks
+  limit: '10mb'
+}));
+
+// Security headers
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('X-XSS-Protection', '1; mode=block');
+  res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  next();
 });
 
-app.get("/collections/:databaseName", async (req, res) => {
-  const { databaseName } = req.params;
-  console.log("Fetching collections for:", databaseName);
+app.use(express.static("public"));
 
-  try {
-    if (["admin", "local", "config"].includes(databaseName)) {
-      return res.status(403).json({ error: "Database not allowed" });
-    }
-
-    const client = await connectDB();
-    const db = client.db(databaseName);
-    const collections = await db.listCollections().toArray();
-    
-    res.json({
-      success: true,
-      collections: collections.map(col => ({ name: col.name }))
-    });
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: "Failed to fetch collections" });
-  }
-});
-
-app.get("/fields/:databaseName/:collectionName", async (req, res) => {
-  const { databaseName, collectionName } = req.params;
-  console.log("Fetching fields for:", databaseName, ".", collectionName);
-
-  try {
-    if (["admin", "local", "config"].includes(databaseName)) {
-      return res.status(403).json({ error: "Database not allowed" });
-    }
-
-    const client = await connectDB();
-    const db = client.db(databaseName);
-    
-    const sampleDoc = await db.collection(collectionName).findOne({}, { limit: 1 });
-    
-    if (!sampleDoc) {
-      return res.json({
-        success: true,
-        fields: []
-      });
-    }
-    
-    const fields = Object.keys(sampleDoc).map(fieldName => ({
-      value: fieldName,
-      text: fieldName.charAt(0).toUpperCase() + fieldName.slice(1).replace(/([A-Z])/g, ' $1'),
-      collection: collectionName
-    }));
-    
-    res.json({
-      success: true,
-      fields: fields
-    });
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: "Failed to fetch fields" });
-  }
-});
-
-app.get("/all-fields/:databaseName", async (req, res) => {
-  const { databaseName } = req.params;
-  console.log("Fetching all fields for database:", databaseName);
-
-  try {
-    if (["admin", "local", "config"].includes(databaseName)) {
-      return res.status(403).json({ error: "Database not allowed" });
-    }
-
-    const client = await connectDB();
-    const db = client.db(databaseName);
-    
-    const collections = await db.listCollections().toArray();
-    
-    const allFields = [];
-    
-    for (const collectionInfo of collections) {
-      const collectionName = collectionInfo.name;
-      try {
-        const sampleDoc = await db.collection(collectionName).findOne({}, { limit: 1 });
-        
-        if (sampleDoc) {
-          Object.keys(sampleDoc).forEach(fieldName => {
-            allFields.push({
-              value: fieldName,
-              text: `${collectionName}.${fieldName}`, // Show collection prefix
-              collection: collectionName
-            });
-          });
-        }
-      } catch (err) {
-        console.warn(`Could not fetch fields from collection ${collectionName}:`, err.message);
-        // Continue with other collections even if one fails
-      }
-    }
-    
-    // Remove duplicates based on field name
-    const uniqueFields = [];
-    const seenFields = new Set();
-    
-    allFields.forEach(field => {
-      if (!seenFields.has(field.value)) {
-        seenFields.add(field.value);
-        uniqueFields.push(field);
-      }
-    });
-    
-    res.json({
-      success: true,
-      fields: uniqueFields
-    });
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: "Failed to fetch all fields" });
-  }
-});
-
-// Define collection relationships for automatic join detection
-const collectionRelationships = {
-  customers: {
-    _id: ['invoices.customer_id']
-  },
-  products: {
-    _id: ['invoices.product_id'],
-    category_id: ['categories._id']
-  },
-  categories: {
-    _id: ['products.category_id', 'invoices.category_id']
-  },
-  invoices: {
-    customer_id: ['customers._id'],
-    product_id: ['products._id'],
-    category_id: ['categories._id']
-  }
-};
-
-// Function to automatically determine necessary joins based on filters
-function determineJoins(filters) {
-  const joins = [];
-  const processedJoins = new Set();
+function resolveRoot(filters) {
+  const cols = [...new Set(filters.map(f => f.collection))];
   
-  filters.forEach(filter => {
-    const collection = filter.collection;
-    
-    // Check if this collection has relationships to other collections
-    if (collectionRelationships[collection]) {
-      const relationships = collectionRelationships[collection];
-      
-      for (const [localField, foreignRefs] of Object.entries(relationships)) {
-        foreignRefs.forEach(foreignRef => {
-          const [foreignCollection, foreignField] = foreignRef.split('.');
-          
-          // Create join if not already processed
-          const joinKey = `${collection}-${localField}-${foreignCollection}-${foreignField}`;
-          if (!processedJoins.has(joinKey)) {
-            joins.push({
-              from: foreignCollection,
-              localField: localField,
-              foreignField: foreignField,
-              as: foreignCollection,
-              unwind: false
-            });
-            processedJoins.add(joinKey);
-          }
-        });
+  // If invoices is one of the collections being filtered, make it the root
+  if (cols.includes('invoices')) {
+    return 'invoices';
+  }
+  
+  // If there are multiple collections being filtered, default to invoices
+  // since it's the central transactional collection
+  if (cols.length > 1) {
+    return 'invoices';
+  }
+  
+  // If only one collection is being filtered, check if it has relationships
+  // to invoices - if so, use invoices as root to allow proper joins
+  const relatedToInvoices = ['customers', 'products', 'categories'];
+  if (cols.length === 1 && relatedToInvoices.includes(cols[0])) {
+    return 'invoices';
+  }
+  
+  // Otherwise, use the collection directly
+  return cols[0] || 'invoices';
+}
+
+function resolveFieldPath(root, f) {
+  return f.collection === root ? f.field : `${f.collection}.${f.field}`;
+}
+
+function validateFilter(filter) {
+  // Validate collection name (whitelist approach)
+  const allowedCollections = ['invoices', 'customers', 'products', 'categories'];
+  if (!allowedCollections.includes(filter.collection)) {
+    throw new Error(`Invalid collection: ${filter.collection}`);
+  }
+  
+  // Validate field names (prevent special MongoDB operators)
+  if (typeof filter.field === 'string' && (filter.field.includes('$') || filter.field.includes('.'))) {
+    throw new Error(`Invalid field name: ${filter.field}`);
+  }
+  
+  // Validate operator (whitelist approach)
+  const allowedOperators = ['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'contains', 'startsWith', 'endsWith', 'between', 'in', 'regex', 'sum', 'avg', 'min', 'max', 'count'];
+  if (!allowedOperators.includes(filter.operator)) {
+    throw new Error(`Invalid operator: ${filter.operator}`);
+  }
+  
+  // Validate value types
+  if (typeof filter.value === 'object' && filter.value !== null && !Array.isArray(filter.value)) {
+    throw new Error('Object values not allowed for security reasons');
+  }
+  
+  return true;
+}
+
+// Handle aggregation queries
+function buildAggregationPipeline(filters, aggregationOps = []) {
+  const pipeline = [];
+  
+  // Build joins if needed
+  const root = resolveRoot(filters);
+  const joins = buildJoinPlan(root, filters);
+  
+  joins.forEach(j => {
+    pipeline.push({
+      $lookup: {
+        from: j.from,
+        localField: j.localField,
+        foreignField: j.foreignField,
+        as: j.as
       }
-    }
+    });
+    pipeline.push({ $unwind: `$${j.as}` });
   });
   
-  return joins;
+  // Add match stage for filters
+  if (filters.length > 0) {
+    const matchFilters = filters.map(f => ({
+      field: resolveFieldPath(root, f),
+      operator: f.operator,
+      value: f.value
+    })).filter(f => !['sum', 'avg', 'min', 'max', 'count'].includes(f.operator));
+    
+    if (matchFilters.length > 0) {
+      pipeline.push({ $match: buildMatch(matchFilters) });
+    }
+  }
+  
+  // Add aggregation stages
+  if (aggregationOps.length > 0) {
+    const groupStage = { _id: null }; // Group all documents together
+    
+    aggregationOps.forEach(op => {
+      if (op.operator === 'count') {
+        groupStage[op.alias || 'count'] = { $sum: 1 };
+      } else if (['sum', 'avg', 'min', 'max'].includes(op.operator)) {
+        const fieldName = resolveFieldPath(root, { collection: op.collection, field: op.field });
+        groupStage[op.alias || op.operator] = { 
+          [`$${op.operator}`]: `$${fieldName}` 
+        };
+      }
+    });
+    
+    pipeline.push({ $group: groupStage });
+  }
+  
+  return pipeline;
 }
 
-// Enhanced query handler with intelligent collection selection
 app.post("/query", async (req, res) => {
-  const config = req.body;
-
   try {
-    if (!config.database || !config.filters) {
-      return res.status(400).json({
-        error: "database and filters are required"
-      });
-    }
-
-    if (config.filters && !Array.isArray(config.filters)) {
-      return res.status(400).json({ error: "filters must be an array" });
-    }
-
-    if (["admin", "local", "config"].includes(config.database)) {
-      return res.status(403).json({ error: "Database not allowed" });
-    }
-
-    const client = await connectDB();
-    const db = client.db(config.database);
-
-    // Analyze filters to determine optimal starting collection
-    const filterAnalysis = analyzeFiltersForCollection(config.filters);
-    const startCollection = filterAnalysis.recommendedCollection || 'invoices';
+    const { database, filters = [], aggregation = [] } = req.body;
     
-    console.log(`Starting query from collection: ${startCollection}`);
-    console.log(`Filter analysis:`, filterAnalysis);
+    if (!database) {
+      return res.status(400).json({ error: "Database name is required" });
+    }
+    
+    const db = await getDB(database);
 
     let pipeline = [];
+    let data = [];
     
-    // Build intelligent joins based on starting collection
-    const joins = buildIntelligentJoins(startCollection, config.filters, filterAnalysis);
-    
-    // Add the joins to the pipeline
-    joins.forEach(j => {
-      pipeline.push({
-        $lookup: {
-          from: j.from,
-          localField: j.localField,
-          foreignField: j.foreignField,
-          as: j.as
-        }
+    if (aggregation && aggregation.length > 0) {
+      // Handle aggregation query
+      pipeline = buildAggregationPipeline(filters, aggregation);
+      data = await db.collection(resolveRoot(filters)).aggregate(pipeline, { allowDiskUse: true }).toArray();
+      
+      res.json({
+        success: true,
+        type: 'aggregation',
+        pipeline,
+        count: data.length,
+        data: data
       });
-
-      if (j.unwind !== false) {
-        pipeline.push({ $unwind: `$${j.as}` });
-      }
-    });
-
-    if (config.filters?.length) {
-      try {
-        // Enhanced filter processing with nested field support
-        const enhancedFilters = config.filters.map(f => {
-          // Handle nested field paths (e.g., customer.name, product.name)
-          let adjustedField = f.field;
-          
-          // Map common nested fields to their correct paths
-          const fieldMappings = {
-            'customer_name': 'customer.name',
-            'product_name': 'product.name',
-            'category_name': 'category.name',
-            'customer_region': 'customer.region',
-            'customer_zone': 'customer.zone'
-          };
-          
-          if (fieldMappings[f.field]) {
-            adjustedField = fieldMappings[f.field];
+    } else {
+      // Handle regular query (backward compatibility)
+      const root = resolveRoot(filters);
+      const joins = buildJoinPlan(root, filters);
+      
+      joins.forEach(j => {
+        pipeline.push({
+          $lookup: {
+            from: j.from,
+            localField: j.localField,
+            foreignField: j.foreignField,
+            as: j.as
           }
-          
-          // Respect the collection specified in the filter and handle cross-collection fields properly
-          if (f.collection === 'customers' && startCollection !== 'customers') {
-            if (f.field === 'name') adjustedField = 'customer.name';
-            else if (f.field === 'region') adjustedField = 'customer.region';
-            else if (f.field === 'zone') adjustedField = 'customer.zone';
-            else if (f.field === 'email') adjustedField = 'customer.email';
-            else if (f.field === 'phone') adjustedField = 'customer.phone';
-          } else if (f.collection === 'products' && startCollection !== 'products') {
-            if (f.field === 'name') {
-              // When starting from customers and accessing products, the join creates invoices.product structure
-              if (startCollection === 'customers') adjustedField = 'invoices.product.name';
-              else adjustedField = 'product.name';
-            }
-            else if (f.field === 'price') {
-              if (startCollection === 'customers') adjustedField = 'invoices.product.price';
-              else adjustedField = 'product.price';
-            }
-          } else if (f.collection === 'categories' && startCollection !== 'categories') {
-            if (f.field === 'name') {
-              if (startCollection === 'customers') adjustedField = 'invoices.category.name';
-              else adjustedField = 'category.name';
-            }
-          } else if (f.collection === 'invoices' && startCollection !== 'invoices') {
-            if (f.field === 'invoice_date') adjustedField = 'invoices.invoice_date';
-            else if (f.field === 'total_amount') adjustedField = 'invoices.total_amount';
-            else if (f.field === 'quantity') adjustedField = 'invoices.quantity';
-            else if (f.field === 'product_id') adjustedField = 'invoices.product_id';
-            else if (f.field === 'category_id') adjustedField = 'invoices.category_id';
-          }
-          
-          return {
-            ...f,
-            field: adjustedField
-          };
         });
-        
-        const simplifiedFilters = enhancedFilters.map(f => ({
-          field: f.field,
-          operator: f.operator,
-          value: f.value
-        }));
-        
-        pipeline.push({ $match: buildMatch(simplifiedFilters) });
-      } catch (e) {
-        return res.status(400).json({ error: e.message });
-      }
-    }
-
-    if (config.group) {
-      let groupStage = { _id: `$${config.group.by}` };
-
-      config.group.aggregates.forEach(a => {
-        groupStage[a.as] = { [a.op]: `$${a.field}` };
+        pipeline.push({ $unwind: `$${j.as}` });
       });
-
-      pipeline.push({ $group: groupStage });
-    }
-
-    if (config.having) pipeline.push({ $match: config.having });
-
-    if (config.sort) pipeline.push({ $sort: config.sort });
-    if (config.limit) pipeline.push({ $limit: config.limit });
-
-    const data = await db
-      .collection(startCollection)
-      .aggregate(pipeline, { allowDiskUse: true })
-      .toArray();
-
-    res.json({
-      success: true,
-      pipeline,
-      count: data.length,
-      data,
-      debug: {
-        startCollection,
-        joins,
-        filterAnalysis
+      
+      // Validate filters
+      for (const f of filters) {
+        validateFilter(f); // Add security validation
+        if (!f.collection || !f.field || !f.operator) {
+          return res.status(400).json({ 
+            error: "Each filter must have collection, field, and operator" 
+          });
+        }
       }
-    });
+      
+      const matchFilters = filters.map(f => ({
+        field: resolveFieldPath(root, f),
+        operator: f.operator,
+        value: f.value
+      }));
+      
+      if (matchFilters.length) {
+        pipeline.push({ $match: buildMatch(matchFilters) });
+      }
+      
+      data = await db.collection(root).aggregate(pipeline, { allowDiskUse: true }).toArray();
+          
+      // Enhance results to include requested field values from joined collections
+      const enhancedData = await enhanceResultsWithJoinedFields(db, data, filters);
+      
+      res.json({
+        success: true,
+        type: 'regular',
+        root,
+        pipeline,
+        count: data.length,
+        data: enhancedData
+      });
+    }
   } catch (err) {
-    console.error(err);
+    // Check if this is a validation error (user-generated) or internal error
+    if (err.message.includes('Invalid') || err.message.includes('validation')) {
+      console.error('Validation error:', err);
+      res.status(400).json({ error: err.message });
+    } else {
+      console.error('Query error:', err); // Log full error for debugging
+      // Send generic error message to prevent information disclosure
+      res.status(500).json({ error: "Internal server error" });
+    }
+  }
+});
+
+// Error handling middleware
+app.use((err, req, res, next) => {
+  console.error('Unhandled error:', err);
+  res.status(500).json({ error: 'Internal server error' });
+});
+
+// GET endpoint to fetch all available fields
+app.get("/all-fields/:database", async (req, res) => {
+  try {
+    const { database } = req.params;
+    const db = await getDB(database);
+    
+    // Get collections and their fields
+    const collections = await db.listCollections().toArray();
+    const fields = [];
+    
+    for (const coll of collections) {
+      const sampleDoc = await db.collection(coll.name).findOne();
+      if (sampleDoc) {
+        Object.keys(sampleDoc).forEach(key => {
+          if (key !== "_id") { // Skip _id field
+            fields.push({
+              collection: coll.name,
+              value: key
+            });
+          }
+        });
+      }
+    }
+    
+    res.json({ fields });
+  } catch (err) {
+    console.error('All-fields error:', err);
     res.status(500).json({ error: "Internal server error" });
   }
 });
 
-// Function to analyze filters and recommend starting collection
-function analyzeFiltersForCollection(filters) {
-  // Check if multiple collections are explicitly specified
-  const explicitCollections = filters.map(f => f.collection).filter(c => c);
-  const uniqueExplicitCollections = [...new Set(explicitCollections)];
-  
-  // If multiple different collections are specified, start from invoices (central collection)
-  if (uniqueExplicitCollections.length > 1) {
-    return {
-      recommendedCollection: 'invoices',
-      collectionCounts: {},
-      filterDistribution: filters.map(f => ({
-        field: f.field,
-        collection: f.collection || 'invoices'
-      }))
-    };
-  }
-  
-  // If only one collection is specified, use that as starting collection
-  if (uniqueExplicitCollections.length === 1) {
-    return {
-      recommendedCollection: uniqueExplicitCollections[0],
-      collectionCounts: {},
-      filterDistribution: filters.map(f => ({
-        field: f.field,
-        collection: f.collection || 'invoices'
-      }))
-    };
-  }
+// DEBUG endpoint to inspect collection data
+app.get("/debug/:database/:collection", async (req, res) => {
+  try {
+    const { database, collection } = req.params;
+    const db = await getDB(database);
     
-  const fieldLocations = {
-    // Fields in customers collection
-    'region': 'customers',
-    'zone': 'customers',
-    'customer_name': 'customers', 
-    'email': 'customers',
-    'phone': 'customers',
+    // Get sample documents
+    const samples = await db.collection(collection).find().limit(5).toArray();
+    
+    // Get distinct values for specific fields
+    let distinctRegions = [];
+    let distinctZones = [];
+    let dateRange = {};
+    
+    try {
+      distinctRegions = await db.collection(collection).distinct('region');
+      distinctZones = await db.collection(collection).distinct('zone');
       
-    // Fields in invoices collection  
-    'invoice_date': 'invoices',
-    'total_amount': 'invoices',
-    'quantity': 'invoices',
+      // Get min/max dates
+      const dates = await db.collection(collection)
+        .aggregate([
+          { $match: { invoice_date: { $exists: true } } },
+          { $project: { date: { $dateFromString: { dateString: "$invoice_date" } } } },
+          { $group: { _id: null, min: { $min: "$date" }, max: { $max: "$date" } } }
+        ]).toArray();
       
-    // Fields in products collection
-    'price': 'products',
-    'name': 'products',
-    'product_name': 'products',
-      
-    // Fields in categories collection
-    'category_name': 'categories'
-  };
-    
-  const collectionCounts = {};
-    
-  filters.forEach(filter => {
-    const collection = fieldLocations[filter.field] || 'invoices';
-    collectionCounts[collection] = (collectionCounts[collection] || 0) + 1;
-  });
-    
-  // Find collection with most filters
-  let recommendedCollection = 'invoices';
-  let maxCount = 0;
-    
-  // Priority order: invoices > customers > products > categories
-  const priorityOrder = ['invoices', 'customers', 'products', 'categories'];
-    
-  for (const collection of priorityOrder) {
-    const count = collectionCounts[collection] || 0;
-    if (count > 0 && count >= maxCount) {
-      maxCount = count;
-      recommendedCollection = collection;
+      if (dates.length > 0) {
+        dateRange = {
+          min: dates[0].min,
+          max: dates[0].max
+        };
+      }
+    } catch (err) {
+      console.log(`Could not get distinct values for ${collection}:`, err.message);
     }
+    
+    res.json({
+      collection,
+      sampleDocuments: samples,
+      distinctRegions: distinctRegions || [],
+      distinctZones: distinctZones || [],
+      dateRange: dateRange,
+      totalDocuments: await db.collection(collection).estimatedDocumentCount()
+    });
+  } catch (err) {
+    console.error('Debug endpoint error:', err);
+    res.status(500).json({ error: "Internal server error" });
   }
-    
-  // Special case: if we have mixed collections, prefer invoices as it connects to all
-  const hasInvoicesFilter = collectionCounts['invoices'] > 0;
-  const hasCustomerFilter = collectionCounts['customers'] > 0;
-  const hasProductFilter = collectionCounts['products'] > 0;
-  const hasCategoryFilter = collectionCounts['categories'] > 0;
-    
-  if ((hasInvoicesFilter && hasCustomerFilter) || 
-      (hasInvoicesFilter && hasProductFilter) ||
-      (hasInvoicesFilter && hasCategoryFilter) ||
-      (hasCustomerFilter && hasProductFilter) ||
-      (hasCustomerFilter && hasCategoryFilter) ||
-      (hasProductFilter && hasCategoryFilter)) {
-    recommendedCollection = 'invoices'; // Start from invoices to join both ways
-  }
-    
-  return {
-    recommendedCollection,
-    collectionCounts,
-    filterDistribution: filters.map(f => ({
-      field: f.field,
-      collection: fieldLocations[f.field] || 'invoices'
-    }))
-  };
-}
+});
 
-// Function to build intelligent joins based on starting collection and filter requirements
-function buildIntelligentJoins(startCollection, filters, filterAnalysis) {
-  const joins = [];
+// Function to enhance results with joined field information
+async function enhanceResultsWithJoinedFields(db, data, filters) {
+  if (!data || data.length === 0) return data;
   
-  // Check if we need to access products or categories
-  const needsProducts = filters.some(f => f.collection === 'products');
-  const needsCategories = filters.some(f => f.collection === 'categories');
+  // Identify which collections were joined based on the filters
+  const joinedCollections = new Set();
+  filters.forEach(filter => {
+    if (filter.collection !== 'invoices') { // assuming invoices is usually root
+      joinedCollections.add(filter.collection);
+    }
+  });
   
-  // Simple, proven relationships
-  if (startCollection === 'invoices') {
-    // From invoices, we can join to customers, products, and categories
-    joins.push(
-      { from: 'customers', localField: 'customer_id', foreignField: '_id', as: 'customer' },
-      { from: 'products', localField: 'product_id', foreignField: '_id', as: 'product' },
-      { from: 'categories', localField: 'category_id', foreignField: '_id', as: 'category' }
-    );
-  } else if (startCollection === 'customers') {
-    // For customers with cross-collection needs, it's better to start from invoices
-    // So let's handle this case by forcing the collection choice in the analysis
-    // Or create the proper join chain: customers -> invoices -> products/categories
+  // Create a map of ID fields to collection mappings
+  const idFieldMappings = {
+    'customer_id': 'customers',
+    'product_id': 'products',
+    'category_id': 'categories'
+  };
+  
+  // Process each record to add meaningful field information
+  const enhancedRecords = [];
+  
+  for (const record of data) {
+    const enhancedRecord = { ...record };
     
-    // First join customers to invoices
-    joins.push(
-      { from: 'invoices', localField: '_id', foreignField: 'customer_id', as: 'invoices', unwind: false }
-    );
+    // Check for ID fields in the root record and resolve them to names
+    for (const [idField, collection] of Object.entries(idFieldMappings)) {
+      if (enhancedRecord[idField]) {
+        // Get the name/label for this ID from the corresponding collection
+        const idValue = enhancedRecord[idField];
+        
+        try {
+          // Fetch the document with this ID from the appropriate collection
+          const doc = await db.collection(collection).findOne({ _id: idValue });
+          if (doc) {
+            // Find a suitable name field in the document
+            const nameField = doc.name || doc.title || doc.label || doc._id;
+            
+            // Add a new field with the resolved name
+            enhancedRecord[`${collection}_name`] = nameField;
+            
+            // Optionally, also add other useful fields
+            if (doc.name) enhancedRecord[`${collection}_name`] = doc.name;
+            if (doc.region) enhancedRecord[`customer_region`] = doc.region;
+            if (doc.zone) enhancedRecord[`customer_zone`] = doc.zone;
+          }
+        } catch (error) {
+          console.warn(`Could not resolve ${idField} to ${collection} name:`, error.message);
+        }
+      }
+    }
     
-    // The issue is that we can't do direct lookups from array elements in a single stage.
-    // We need to reconsider the approach.
-    // For now, let's not add the product/category joins here to avoid the error.
-    // Instead, the system should be designed to start from invoices when multiple collections are involved.
-  } else if (startCollection === 'products') {
-    // From products, join to invoices and categories
-    joins.push(
-      { from: 'invoices', localField: '_id', foreignField: 'product_id', as: 'invoices', unwind: false },
-      { from: 'categories', localField: 'category_id', foreignField: '_id', as: 'category' }
-    );
+    enhancedRecords.push(enhancedRecord);
   }
   
-  return joins;
+  return enhancedRecords;
 }
 
 app.listen(3000, () =>
-  console.log("Dashboard running at http://localhost:3000")
+  console.log("Server running at http://localhost:3000")
 );

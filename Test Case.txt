@@ -130,3 +130,12 @@ WHERE name LIKE 'S%';
 db.customers.find({
   name: { $regex: "^S", $options: "i" }
 })
+
+
+6. all invoices in Laptop purchased
+
+
+7. i want sum of total amount where region == West Zone == Pune products == Laptop 
+or any queries
+
+8. i want sum of total from invoices where customer == Sahil 
