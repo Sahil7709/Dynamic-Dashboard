@@ -114,6 +114,42 @@ function validateFilter(filter) {
   return true;
 }
 
+// Build pipeline for detailed records (without aggregation)
+function buildDetailedRecordsPipeline(filters) {
+  const pipeline = [];
+  
+  // Build joins if needed
+  const root = resolveRoot(filters);
+  const joins = buildJoinPlan(root, filters);
+  
+  joins.forEach(j => {
+    pipeline.push({
+      $lookup: {
+        from: j.from,
+        localField: j.localField,
+        foreignField: j.foreignField,
+        as: j.as
+      }
+    });
+    pipeline.push({ $unwind: `$${j.as}` });
+  });
+  
+  // Add match stage for filters
+  if (filters.length > 0) {
+    const matchFilters = filters.map(f => ({
+      field: resolveFieldPath(root, f),
+      operator: f.operator,
+      value: f.value
+    })).filter(f => !['sum', 'avg', 'min', 'max', 'count'].includes(f.operator));
+    
+    if (matchFilters.length > 0) {
+      pipeline.push({ $match: buildMatch(matchFilters) });
+    }
+  }
+  
+  return pipeline;
+}
+
 // Handle aggregation queries
 function buildAggregationPipeline(filters, aggregationOps = []) {
   const pipeline = [];
@@ -179,20 +215,34 @@ app.post("/query", async (req, res) => {
     const db = await getDB(database);
 
     let pipeline = [];
-    let data = [];
-    
+    let detailedData = [];
+    let aggregationData = [];
+    let response = {};
+
     if (aggregation && aggregation.length > 0) {
-      // Handle aggregation query
-      pipeline = buildAggregationPipeline(filters, aggregation);
-      data = await db.collection(resolveRoot(filters)).aggregate(pipeline, { allowDiskUse: true }).toArray();
+      // When aggregation is present, get both detailed records and aggregated results
       
-      res.json({
+      // Get detailed records
+      const detailedPipeline = buildDetailedRecordsPipeline(filters);
+      detailedData = await db.collection(resolveRoot(filters)).aggregate(detailedPipeline, { allowDiskUse: true }).toArray();
+      
+      // Get aggregated results
+      const aggregationPipeline = buildAggregationPipeline(filters, aggregation);
+      aggregationData = await db.collection(resolveRoot(filters)).aggregate(aggregationPipeline, { allowDiskUse: true }).toArray();
+      
+      // Enhance detailed records to include requested field values from joined collections
+      const enhancedDetailedData = await enhanceResultsWithJoinedFields(db, detailedData, filters);
+      
+      response = {
         success: true,
-        type: 'aggregation',
-        pipeline,
-        count: data.length,
-        data: data
-      });
+        type: 'both',
+        detailed_pipeline: detailedPipeline,
+        aggregation_pipeline: aggregationPipeline,
+        detailed_count: detailedData.length,
+        aggregation_count: aggregationData.length,
+        detailed_data: enhancedDetailedData,
+        aggregation_data: aggregationData
+      };
     } else {
       // Handle regular query (backward compatibility)
       const root = resolveRoot(filters);
@@ -230,20 +280,22 @@ app.post("/query", async (req, res) => {
         pipeline.push({ $match: buildMatch(matchFilters) });
       }
       
-      data = await db.collection(root).aggregate(pipeline, { allowDiskUse: true }).toArray();
+      detailedData = await db.collection(root).aggregate(pipeline, { allowDiskUse: true }).toArray();
           
       // Enhance results to include requested field values from joined collections
-      const enhancedData = await enhanceResultsWithJoinedFields(db, data, filters);
+      const enhancedData = await enhanceResultsWithJoinedFields(db, detailedData, filters);
       
-      res.json({
+      response = {
         success: true,
         type: 'regular',
         root,
         pipeline,
-        count: data.length,
+        count: detailedData.length,
         data: enhancedData
-      });
+      };
     }
+    
+    res.json(response);
   } catch (err) {
     // Check if this is a validation error (user-generated) or internal error
     if (err.message.includes('Invalid') || err.message.includes('validation')) {

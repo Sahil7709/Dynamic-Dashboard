@@ -98,11 +98,14 @@
       .filters-section .section-title::before {
         content: "🔍";
       }
+      .aggregation-section .section-title::before {
+        content: "📊";
+      }
       .actions-section .section-title::before {
         content: "⚡";
       }
       .results-section .section-title::before {
-        content: "📊";
+        content: "📈";
       }
 
       .row {
@@ -363,7 +366,7 @@
       }
 
       /* Table styles */
-      #resultsTable {
+      #resultsTable, #detailedResultsTable, #aggregationResultsTable {
         width: 100%;
         border-collapse: collapse;
         margin-top: 20px;
@@ -374,7 +377,7 @@
         font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
       }
 
-      #resultsTable th {
+      #resultsTable th, #detailedResultsTable th {
         background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
         color: white;
         font-weight: 600;
@@ -386,25 +389,58 @@
         z-index: 10;
       }
 
-      #resultsTable td {
+      #aggregationResultsTable th {
+        background: linear-gradient(135deg, #4CAF50 0%, #2E7D32 100%);
+        color: white;
+        font-weight: 600;
+        padding: 14px 12px;
+        text-align: left;
+        border: none;
+        position: sticky;
+        top: 0;
+        z-index: 10;
+      }
+
+      #resultsTable td, #detailedResultsTable td {
         padding: 12px;
         border-bottom: 1px solid #e0e0e0;
         vertical-align: top;
         transition: background-color 0.2s ease;
       }
 
-      #resultsTable tr:nth-child(even) {
+      #resultsTable tr:nth-child(even), #detailedResultsTable tr:nth-child(even) {
         background-color: #f8f9fa;
       }
 
-      #resultsTable tr:hover {
+      #resultsTable tr:hover, #detailedResultsTable tr:hover {
         background-color: #e3f2fd;
         transform: scale(1.005);
         transition: all 0.2s ease;
       }
 
-      #resultsTable tr:nth-child(even):hover {
+      #resultsTable tr:nth-child(even):hover, #detailedResultsTable tr:nth-child(even):hover {
         background-color: #e1f5fe;
+      }
+
+      #aggregationResultsTable td {
+        padding: 12px;
+        border-bottom: 1px solid #e0e0e0;
+        vertical-align: top;
+        transition: background-color 0.2s ease;
+      }
+
+      #aggregationResultsTable tr:nth-child(even) {
+        background-color: #f1f8e9;
+      }
+
+      #aggregationResultsTable tr:hover {
+        background-color: #dcedc8;
+        transform: scale(1.005);
+        transition: all 0.2s ease;
+      }
+
+      #aggregationResultsTable tr:nth-child(even):hover {
+        background-color: #c8e6c9;
       }
 
       .no-results {
@@ -434,6 +470,30 @@
       .results-header::before {
         content: "📊";
         margin-right: 10px;
+      }
+
+      .results-subtitle {
+        font-size: 18px;
+        font-weight: 600;
+        margin: 25px 0 15px 0;
+        color: #2c3e50;
+        padding: 10px 15px;
+        background: linear-gradient(135deg, #e3f2fd 0%, #bbdefb 100%);
+        border-left: 4px solid #2196F3;
+        border-radius: 0 8px 8px 0;
+      }
+
+      #resultsContainer {
+        display: flex;
+        flex-direction: column;
+        gap: 30px;
+      }
+
+      #detailedResults, #aggregationResults {
+        background: white;
+        border-radius: 10px;
+        padding: 20px;
+        box-shadow: 0 2px 10px rgba(0, 0, 0, 0.08);
       }
 
       /* Scrollable container for wide tables */
@@ -482,6 +542,12 @@
           <div id="filters"></div>
           <button class="btn-primary" onclick="addRow()">➕ Add Filter</button>
         </section>
+              
+        <section class="section aggregation-section">
+          <h2 class="section-title">Calculate Values</h2>
+          <div id="aggregations"></div>
+          <button class="btn-primary" onclick="addAggregationRow()">➕ Add Calculation</button>
+        </section>
 
         <section class="section actions-section">
           <h2 class="section-title">Actions</h2>
@@ -491,7 +557,16 @@
 
         <section class="section results-section">
           <h2 class="section-title">Query Results</h2>
-          <div id="tableContainer"></div>
+          <div id="resultsContainer">
+            <div id="detailedResults">
+              <h3 class="results-subtitle">📋 Detailed Records</h3>
+              <div id="detailedTableContainer"></div>
+            </div>
+            <div id="aggregationResults">
+              <h3 class="results-subtitle">📊 Summary Statistics</h3>
+              <div id="aggregationTableContainer"></div>
+            </div>
+          </div>
         </section>
       </main>
     </div>
@@ -587,7 +662,6 @@
       function collectFilters() {
         const rows = document.querySelectorAll(".filter-row");
         const regularFilters = [];
-        const aggregationOps = [];
 
         rows.forEach((r, index) => {
           const fieldSel = r.children[0].querySelector("select");
@@ -614,68 +688,161 @@
           const collection = opt.dataset.collection;
           const field = opt.dataset.field;
 
-          // Check if this is an aggregation operator
+          // Skip aggregation operators (they are handled separately now)
           const aggregationOperators = ["sum", "count", "avg", "min", "max"];
           if (aggregationOperators.includes(op)) {
-            // Handle aggregation operation
-            aggregationOps.push({
-              operator: op,
-              collection: collection,
-              field: field,
-              alias: `${op}_${field}`, // Default alias
-            });
             console.log(
-              `Added aggregation operation: ${op} on ${collection}.${field}`
+              `Skipping aggregation operator in filter section: ${op}. Use the Aggregation section instead.`
             );
-          } else {
-            // Handle regular filter
-            if (!val) {
-              console.log(
-                `Skipping filter without value: ${collection}.${field} ${op}`
+            return;
+          }
+
+          // Handle regular filter
+          if (!val) {
+            console.log(
+              `Skipping filter without value: ${collection}.${field} ${op}`
+            );
+            return;
+          }
+
+          if (op === "in") {
+            val = val
+              .split(",")
+              .map((v) => v.trim())
+              .filter((v) => v);
+          }
+
+          if (op === "between") {
+            const parts = val
+              .split(",")
+              .map((v) => v.trim())
+              .filter((v) => v);
+            if (parts.length >= 2) {
+              val = { from: parts[0], to: parts[1] };
+            } else {
+              console.warn(
+                "Between operator requires two values separated by comma"
               );
               return;
             }
-
-            if (op === "in") {
-              val = val
-                .split(",")
-                .map((v) => v.trim())
-                .filter((v) => v);
-            }
-
-            if (op === "between") {
-              const parts = val
-                .split(",")
-                .map((v) => v.trim())
-                .filter((v) => v);
-              if (parts.length >= 2) {
-                val = { from: parts[0], to: parts[1] };
-              } else {
-                console.warn(
-                  "Between operator requires two values separated by comma"
-                );
-                return;
-              }
-            }
-
-            regularFilters.push({
-              collection,
-              field,
-              operator: op,
-              value: val,
-            });
-            console.log(
-              `Added filter ${index}: ${collection}.${field} ${op} ${JSON.stringify(
-                val
-              )}`
-            );
           }
+
+          regularFilters.push({
+            collection,
+            field,
+            operator: op,
+            value: val,
+          });
+          console.log(
+            `Added filter ${index}: ${collection}.${field} ${op} ${JSON.stringify(
+              val
+            )}`
+          );
         });
 
         console.log(`Regular filters: ${regularFilters.length}`);
-        console.log(`Aggregation operations: ${aggregationOps.length}`);
+        return regularFilters;
+            }
 
-        return { filters: regularFilters, aggregations: aggregationOps };
+      function addAggregationRow() {
+        const aggregationsContainer = document.getElementById("aggregations");
+
+        const row = document.createElement("div");
+        row.className = "aggregation-row";
+
+        // Create form groups for better structure
+        const fieldGroup = document.createElement("div");
+        fieldGroup.className = "form-group";
+        const fieldLabel = document.createElement("label");
+        fieldLabel.textContent = "Field to Calculate";
+        const fieldSel = document.createElement("select");
+        fieldSel.innerHTML = `<option value="">Select field</option>`;
+        allFields.forEach((f) => {
+          const opt = document.createElement("option");
+          opt.value = `${f.collection}.${f.value}`;
+          opt.textContent = `${f.collection}.${f.value}`;
+          opt.dataset.collection = f.collection;
+          opt.dataset.field = f.value;
+          fieldSel.appendChild(opt);
+        });
+        fieldGroup.append(fieldLabel, fieldSel);
+
+        const opGroup = document.createElement("div");
+        opGroup.className = "form-group";
+        const opLabel = document.createElement("label");
+        opLabel.textContent = "Calculation Type";
+        const opSel = document.createElement("select");
+        opSel.innerHTML = `
+    <option value="sum">SUM (Calculate Total)</option>
+    <option value="count">COUNT (How Many Items)</option>
+    <option value="avg">AVERAGE (Find Average)</option>
+    <option value="min">LOWEST (Find Smallest)</option>
+    <option value="max">HIGHEST (Find Largest)</option>
+  `;
+        opGroup.append(opLabel, opSel);
+
+        const btn = document.createElement("button");
+        btn.className = "btn-danger";
+        btn.textContent = "Remove";
+        btn.setAttribute("aria-label", "Remove calculation");
+        btn.onclick = () => row.remove();
+
+        row.append(fieldGroup, opGroup, btn);
+        aggregationsContainer.appendChild(row);
+
+        // Add animation
+        row.style.opacity = "0";
+        row.style.transform = "translateY(-10px)";
+        setTimeout(() => {
+          row.style.transition = "all 0.3s ease";
+          row.style.opacity = "1";
+          row.style.transform = "translateY(0)";
+        }, 10);
+      }
+
+      function collectAggregations() {
+        const rows = document.querySelectorAll(".aggregation-row");
+        const aggregations = [];
+
+        rows.forEach((r, index) => {
+          const fieldSel = r.children[0].querySelector("select");
+          const opSel = r.children[1].querySelector("select");
+
+          if (!fieldSel || !opSel) {
+            console.warn(`Skipping aggregation row ${index}: Missing elements`);
+            return;
+          }
+
+          const fieldSelVal = fieldSel.value;
+          const op = opSel.value;
+
+          // Skip empty aggregations
+          if (!fieldSelVal || !op) {
+            console.log(
+              `Skipping incomplete aggregation: field=${fieldSelVal}, op=${op}`
+            );
+            return;
+          }
+
+          const opt = fieldSel.selectedOptions[0];
+          const collection = opt.dataset.collection;
+          const field = opt.dataset.field;
+
+          const aggregation = {
+            operator: op,
+            collection: collection,
+            field: field,
+            alias: `${op}_${field}`, // Default alias without user input
+          };
+
+          aggregations.push(aggregation);
+          console.log(
+            `Added aggregation: ${op} on ${collection}.${field} as ${aggregation.alias}`
+          );
+        });
+
+        console.log(`Aggregations collected: ${aggregations.length}`);
+        return aggregations;
       }
 
       async function run() {
@@ -687,16 +854,18 @@
         runButton.disabled = true;
 
         try {
-          const { filters: regularFilters, aggregations } = collectFilters();
+          const regularFilters = collectFilters();
+          const aggregations = collectAggregations();
 
           // Debug: Log the collected filters and aggregations
           console.log("Regular filters:", regularFilters);
           console.log("Aggregation operations:", aggregations);
 
           // Show loading indicator
-          const tableContainer = document.getElementById("tableContainer");
-          tableContainer.innerHTML =
-            '<div class="loading">Executing query</div>';
+          const detailedContainer = document.getElementById("detailedTableContainer");
+          const aggregationContainer = document.getElementById("aggregationTableContainer");
+          detailedContainer.innerHTML = '<div class="loading">Executing query</div>';
+          aggregationContainer.innerHTML = '';
 
           // Prepare request body
           const requestBody = {
@@ -722,8 +891,8 @@
             2
           );
 
-          // Display results in table
-          displayResultsInTable(json.data);
+          // Display results in separate tables
+          displayResultsInTables(json);
 
           // Show success feedback
           const resultType =
@@ -738,8 +907,9 @@
             "Query execution failed. Please check your filters.",
             "error"
           );
-          document.getElementById("tableContainer").innerHTML =
+          document.getElementById("detailedTableContainer").innerHTML =
             '<div class="no-results">Error executing query. Please try again.</div>';
+          document.getElementById("aggregationTableContainer").innerHTML = '';
         } finally {
           // Restore button state
           runButton.textContent = originalText;
@@ -750,7 +920,8 @@
       function clearAll() {
         const filtersContainer = document.getElementById("filters");
         filtersContainer.innerHTML = "";
-        document.getElementById("tableContainer").innerHTML = "";
+        document.getElementById("detailedTableContainer").innerHTML = "";
+        document.getElementById("aggregationTableContainer").innerHTML = "";
         document.getElementById("out").textContent = "";
         showNotification("All filters cleared", "info");
         addRow(); // Add one empty row
@@ -802,15 +973,33 @@
         }, 3000);
       }
 
-      function displayResultsInTable(data) {
-        const container = document.getElementById("tableContainer");
+      function displayResultsInTables(response) {
+        const detailedContainer = document.getElementById("detailedTableContainer");
+        const aggregationContainer = document.getElementById("aggregationTableContainer");
 
-        // Clear previous table
-        container.innerHTML = "";
+        // Clear previous tables
+        detailedContainer.innerHTML = "";
+        aggregationContainer.innerHTML = "";
 
+        // Handle different response types
+        if (response.type === 'both') {
+          // Display both detailed records and aggregation results
+          displayDetailedTable(detailedContainer, response.detailed_data);
+          displayAggregationTable(aggregationContainer, response.aggregation_data);
+        } else if (response.type === 'regular') {
+          // Display only detailed records (backward compatibility)
+          displayDetailedTable(detailedContainer, response.data);
+          aggregationContainer.innerHTML = '<div class="empty-state"><h3>No Aggregation Data</h3><p>Add aggregation calculations to see summary statistics</p></div>';
+        } else {
+          // Fallback for unknown response types
+          detailedContainer.innerHTML = '<div class="no-results">No results found</div>';
+          aggregationContainer.innerHTML = '';
+        }
+      }
+
+      function displayDetailedTable(container, data) {
         if (!data || data.length === 0) {
-          container.innerHTML =
-            '<div class="no-results">No results found</div>';
+          container.innerHTML = '<div class="no-results">No detailed records found</div>';
           return;
         }
 
@@ -820,7 +1009,7 @@
 
         // Create table
         const table = document.createElement("table");
-        table.id = "resultsTable";
+        table.id = "detailedResultsTable";
 
         // Create header
         const thead = document.createElement("thead");
@@ -928,6 +1117,123 @@
               } else {
                 td.textContent = value;
               }
+            } else {
+              td.textContent = value;
+              // If it looks like a number, format as numeric
+              if (!isNaN(parseFloat(value)) && !isNaN(value - 0)) {
+                td.classList.add("numeric-cell");
+                td.textContent = parseFloat(value).toLocaleString(undefined, {
+                  minimumFractionDigits: isNaN(parseInt(value)) ? 2 : 0,
+                  maximumFractionDigits: isNaN(parseInt(value)) ? 2 : 0,
+                });
+              }
+            }
+
+            row.appendChild(td);
+          });
+
+          tbody.appendChild(row);
+        });
+
+        table.appendChild(tbody);
+        wrapper.appendChild(table);
+        container.appendChild(wrapper);
+      }
+
+      function displayAggregationTable(container, data) {
+        if (!data || data.length === 0) {
+          container.innerHTML = '<div class="no-results">No aggregation results found</div>';
+          return;
+        }
+
+        // Create wrapper for scrollable table
+        const wrapper = document.createElement("div");
+        wrapper.className = "table-wrapper";
+
+        // Create table
+        const table = document.createElement("table");
+        table.id = "aggregationResultsTable";
+
+        // Create header
+        const thead = document.createElement("thead");
+        const headerRow = document.createElement("tr");
+
+        // Get all unique keys from aggregation results
+        const allKeys = new Set();
+        data.forEach((item) => {
+          Object.keys(item).forEach((key) => {
+            // Skip _id field from aggregation results
+            if (key === "_id") return;
+            allKeys.add(key);
+          });
+        });
+
+        // Add headers
+        Array.from(allKeys).forEach((key) => {
+          const th = document.createElement("th");
+          
+          // Format header text for aggregation fields
+          let headerText = key;
+          if (key === "count") {
+            headerText = "Record Count";
+          } else if (key.includes("sum_")) {
+            headerText = key.replace("sum_", "Total ").replace(/_/g, " ");
+          } else if (key.includes("avg_")) {
+            headerText = key.replace("avg_", "Average ").replace(/_/g, " ");
+          } else if (key.includes("min_")) {
+            headerText = key.replace("min_", "Minimum ").replace(/_/g, " ");
+          } else if (key.includes("max_")) {
+            headerText = key.replace("max_", "Maximum ").replace(/_/g, " ");
+          } else {
+            // Default formatting
+            headerText = key.charAt(0).toUpperCase() + key.slice(1).replace(/_/g, " ");
+          }
+          
+          th.textContent = headerText;
+          headerRow.appendChild(th);
+        });
+
+        thead.appendChild(headerRow);
+        table.appendChild(thead);
+
+        // Create body
+        const tbody = document.createElement("tbody");
+
+        data.forEach((item) => {
+          const row = document.createElement("tr");
+
+          allKeys.forEach((key) => {
+            const td = document.createElement("td");
+            let value = item[key];
+
+            // Format values for aggregation results
+            if (value === null || value === undefined) {
+              td.textContent = "N/A";
+              td.style.color = "#999";
+              td.style.fontStyle = "italic";
+            } else if (typeof value === "object") {
+              td.textContent = JSON.stringify(value);
+              td.classList.add("object-cell");
+            } else if (typeof value === "boolean") {
+              td.textContent = value.toString();
+              td.classList.add("boolean-cell");
+              if (value) {
+                td.style.color = "#4CAF50";
+              } else {
+                td.style.color = "#f44336";
+              }
+            } else if (typeof value === "number") {
+              // Format numbers appropriately for aggregation
+              if (Number.isInteger(value)) {
+                td.textContent = value.toLocaleString();
+              } else {
+                // For averages and other decimal values
+                td.textContent = parseFloat(value).toLocaleString(undefined, {
+                  minimumFractionDigits: 2,
+                  maximumFractionDigits: 2,
+                });
+              }
+              td.classList.add("numeric-cell");
             } else {
               td.textContent = value;
               // If it looks like a number, format as numeric
